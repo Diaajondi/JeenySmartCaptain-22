@@ -1,3 +1,4 @@
+
 name: Build Jeeny Smart Captain APK
 
 on:
@@ -11,6 +12,7 @@ permissions:
 
 jobs:
   build:
+    name: Build Android APK
     runs-on: ubuntu-latest
 
     steps:
@@ -23,99 +25,106 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Install Android SDK
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK packages
         run: |
           SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
-          echo "ANDROID_HOME=$SDK_ROOT" >> $GITHUB_ENV
-          SDKMANAGER=$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f | head -1)
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+
+          SDKMANAGER=$(find "$SDK_ROOT/cmdline-tools" \
+            -name sdkmanager -type f | head -1)
+
           if [ -z "$SDKMANAGER" ]; then
-            echo "sdkmanager not found"
+            echo "ERROR: sdkmanager not found"
             exit 1
           fi
+
           yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses
+
           "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install \
             "platform-tools" \
             "platforms;android-35" \
             "build-tools;35.0.0"
 
-      - name: Extract project and locate root
+      - name: Extract project ZIP
         run: |
-          ls -la
-          mkdir -p project
-          unzip -o "JeenySmartCaptain-GitHub-Ready-v2.zip" -d project
-          find project -maxdepth 5
-          GRADLE_BUILD_FILE=$(find project -maxdepth 5 -name "build.gradle.kts" -o -name "build.gradle" | head -n 1)
-          if [ -z "$GRADLE_BUILD_FILE" ]; then
-            echo "No Gradle build file found inside zip!"
+          ZIP_FILE="JeenySmartCaptain-Updated-0.3.1-GitHub-Ready.zip"
+
+          if [ ! -f "$ZIP_FILE" ]; then
+            echo "ERROR: ZIP file not found: $ZIP_FILE"
+            echo "Files in repository:"
+            ls -la
             exit 1
           fi
-          APP_ROOT=$(dirname "$(dirname "$GRADLE_BUILD_FILE")")
-          if [ ! -d "$APP_ROOT/app" ]; then
-            APP_ROOT=$(dirname "$GRADLE_BUILD_FILE")
-          fi
-          echo "APP_ROOT=$APP_ROOT" >> $GITHUB_ENV
 
-      - name: Ensure Java 17 and Kotlin JVM 17 compatibility
+          mkdir -p project
+          unzip -o "$ZIP_FILE" -d project
+
+          echo "Extracted project files:"
+          find project -maxdepth 5 -type f
+
+      - name: Locate Android project root
         run: |
-          GRADLE_FILE="$APP_ROOT/app/build.gradle.kts"
-          if [ -f "$GRADLE_FILE" ]; then
-            python3 - <<'PY'
-          from pathlib import Path
-          import os
-          import re
+          SETTINGS_FILE=$(find project -name "settings.gradle.kts" \
+            -o -name "settings.gradle" | head -1)
 
-          path = Path(os.environ["APP_ROOT"]) / "app" / "build.gradle.kts"
-          text = path.read_text(encoding="utf-8")
-
-          if "compileOptions" not in text:
-              text = re.sub(
-                  r"(android\s*\{)",
-                  r"""\1
-              compileOptions {
-                  sourceCompatibility = JavaVersion.VERSION_17
-                  targetCompatibility = JavaVersion.VERSION_17
-              }""",
-                  text,
-                  count=1
-              )
-
-          if "kotlinOptions" in text:
-              text = re.sub(r'jvmTarget\s*=\s*"[^"]+"', 'jvmTarget = "17"', text)
-          else:
-              text = re.sub(
-                  r"(android\s*\{)",
-                  r"""\1
-              kotlinOptions {
-                  jvmTarget = "17"
-              }""",
-                  text,
-                  count=1
-              )
-
-          path.write_text(text, encoding="utf-8")
-          PY
+          if [ -z "$SETTINGS_FILE" ]; then
+            echo "ERROR: settings.gradle not found"
+            exit 1
           fi
 
-      - name: Set up Gradle cache
+          APP_ROOT=$(dirname "$SETTINGS_FILE")
+
+          if [ ! -d "$APP_ROOT/app" ]; then
+            echo "ERROR: app directory not found in $APP_ROOT"
+            exit 1
+          fi
+
+          if [ ! -f "$APP_ROOT/build.gradle.kts" ] &&
+             [ ! -f "$APP_ROOT/build.gradle" ]; then
+            echo "ERROR: Root Gradle build file not found"
+            exit 1
+          fi
+
+          echo "APP_ROOT=$APP_ROOT" >> "$GITHUB_ENV"
+
+          echo "Project root: $APP_ROOT"
+          ls -la "$APP_ROOT"
+
+      - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
 
-      - name: Build APK
+      - name: Build Debug APK
         run: |
           cd "$APP_ROOT"
+
           if [ -f "./gradlew" ]; then
             chmod +x ./gradlew
             ./gradlew assembleDebug --no-daemon
           else
-            echo "gradlew not found, using system gradle..."
+            echo "gradlew not found, using Gradle 8.9"
             gradle assembleDebug --no-daemon
           fi
+
+      - name: Verify APK
+        run: |
+          APK_PATH="$APP_ROOT/app/build/outputs/apk/debug/app-debug.apk"
+
+          if [ ! -f "$APK_PATH" ]; then
+            echo "ERROR: APK was not generated"
+            exit 1
+          fi
+
+          ls -lh "$APK_PATH"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: JeenySmartCaptain-APK
-          path: ${{ env.APP_ROOT }}/app/build/outputs/apk/debug/app-debug.apk
+          path: project/**/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           
