@@ -27,24 +27,13 @@ jobs:
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          accept-android-sdk-licenses: true
+          packages: platform-tools
 
       - name: Install Android SDK packages
         run: |
-          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
-          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
-
-          SDKMANAGER=$(find "$SDK_ROOT/cmdline-tools" \
-            -name sdkmanager -type f | head -1)
-
-          if [ -z "$SDKMANAGER" ]; then
-            echo "ERROR: sdkmanager not found"
-            exit 1
-          fi
-
-          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses
-
-          "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install \
-            "platform-tools" \
+          sdkmanager --install \
             "platforms;android-35" \
             "build-tools;35.0.0"
 
@@ -62,29 +51,25 @@ jobs:
           mkdir -p project
           unzip -o "$ZIP_FILE" -d project
 
-          echo "Extracted project files:"
-          find project -maxdepth 5 -type f
+          echo "ZIP extracted successfully"
 
-      - name: Locate Android project root
+      - name: Locate project root
         run: |
-          SETTINGS_FILE=$(find project -name "settings.gradle.kts" \
-            -o -name "settings.gradle" | head -1)
+          SETTINGS_FILE=$(find project \
+            \( -name "settings.gradle.kts" \
+            -o -name "settings.gradle" \) \
+            -type f | head -1)
 
           if [ -z "$SETTINGS_FILE" ]; then
             echo "ERROR: settings.gradle not found"
+            find project -maxdepth 5 -type f
             exit 1
           fi
 
           APP_ROOT=$(dirname "$SETTINGS_FILE")
 
           if [ ! -d "$APP_ROOT/app" ]; then
-            echo "ERROR: app directory not found in $APP_ROOT"
-            exit 1
-          fi
-
-          if [ ! -f "$APP_ROOT/build.gradle.kts" ] &&
-             [ ! -f "$APP_ROOT/build.gradle" ]; then
-            echo "ERROR: Root Gradle build file not found"
+            echo "ERROR: app directory not found"
             exit 1
           fi
 
@@ -93,7 +78,7 @@ jobs:
           echo "Project root: $APP_ROOT"
           ls -la "$APP_ROOT"
 
-      - name: Set up Gradle
+      - name: Set up Gradle 8.9
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
@@ -106,7 +91,6 @@ jobs:
             chmod +x ./gradlew
             ./gradlew assembleDebug --no-daemon
           else
-            echo "gradlew not found, using Gradle 8.9"
             gradle assembleDebug --no-daemon
           fi
 
@@ -119,12 +103,13 @@ jobs:
             exit 1
           fi
 
+          echo "APK generated successfully:"
           ls -lh "$APK_PATH"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: JeenySmartCaptain-APK
-          path: project/**/app/build/outputs/apk/debug/app-debug.apk
+          path: ${{ env.APP_ROOT }}/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           
